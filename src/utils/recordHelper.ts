@@ -82,6 +82,44 @@ function createNullTemplate(obj: unknown): unknown {
 }
 
 /**
+ * 根据时间窗口和后端实际返回的采样间隔，推导 LoadChart 的对齐网格步长（秒）。
+ * 当长周期查询（如 30/60/90 天）触发后端降采样（例如 500 点预算下返回 2h/3h/4h 桶）时，
+ * 若仍按固定 1h 网格补点，会导致有效点被 null 隔开成为孤立点，进而使 CPU 折线渲染空白。
+ */
+export function resolveLoadChartIntervalSec<T extends { time?: string, updated_at?: string }>(
+  data: T[],
+  hours: number,
+): number {
+  const minute = 60
+  const hour = minute * 60
+  const baseInterval = hours <= 4 ? minute : hours > 120 ? hour : minute * 15
+  if (data.length < 2)
+    return baseInterval
+
+  const timestamps = data
+    .map(item => dayjs(item.time ?? item.updated_at ?? '').valueOf())
+    .filter(ms => Number.isFinite(ms))
+    .sort((a, b) => a - b)
+
+  const deltasSec: number[] = []
+  for (let i = 1; i < timestamps.length; i++) {
+    const deltaSec = Math.round((timestamps[i]! - timestamps[i - 1]!) / 1000)
+    if (deltaSec > 0)
+      deltasSec.push(deltaSec)
+  }
+  if (!deltasSec.length)
+    return baseInterval
+
+  deltasSec.sort((a, b) => a - b)
+  const p75 = deltasSec[Math.min(deltasSec.length - 1, Math.floor((deltasSec.length - 1) * 0.75))]!
+  // Cap inferred step so a sparse outage never collapses the entire window into a few buckets.
+  const maxInferredStep = Math.max(baseInterval, Math.ceil((Math.max(1, hours) * hour) / 100))
+  if (p75 <= baseInterval || p75 > maxInferredStep)
+    return baseInterval
+  return p75
+}
+
+/**
  * 填充缺失的时间点
  * 两种模式：
  * 1. 固定长度（默认）：生成指定长度的时间窗口数据，以最后一个数据点为终点
@@ -147,13 +185,22 @@ export function fillMissingTimePoints<T extends { time?: string, updated_at?: st
     }
 
     const currentData = timedData[dataIdx]
-    // 检查当前数据点是否在容差范围内
+    // 检查当前数据点是否在容差范围内，且不会抢占更靠近下一个网格点的未来样本
+    const belongsToFutureSlot = currentData !== undefined
+      && t + interval <= end
+      && currentData.timeMs - t > interval / 2
     if (
       currentData
+      && !belongsToFutureSlot
       && Math.abs(currentData.timeMs - t) <= matchToleranceMs
     ) {
       // Prefer the nearest sample, including a later point in the same tolerance.
-      while (dataIdx + 1 < timedData.length && Math.abs(timedData[dataIdx + 1]!.timeMs - t) < Math.abs(timedData[dataIdx]!.timeMs - t)) dataIdx++
+      while (
+        dataIdx + 1 < timedData.length
+        && Math.abs(timedData[dataIdx + 1]!.timeMs - t) < Math.abs(timedData[dataIdx]!.timeMs - t)
+      ) {
+        dataIdx++
+      }
       found = timedData[dataIdx]!.item
       dataIdx++
     }

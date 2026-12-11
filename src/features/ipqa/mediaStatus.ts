@@ -51,7 +51,7 @@ const appearances = {
 
 const blockedStatus = /未解锁|不解锁|失败|屏蔽|不支持|无法|^(?:no|blocked?|failed|unsupported)\b|not\s+(?:unlocked|supported|available)/i
 const restrictedStatus = /中国|禁会员|^(?:china|cn|noprem)\b/i
-const limitedStatus = /仅自制|仅网页|仅APP|originals|nf\.only|webonly|apponly/i
+const limitedStatus = /仅自制|仅网页|仅APP|originals|nf\.only|webonly|apponly|机房|\bidc\b|待支持|pending|受约束|\blimited\b/i
 const unlockedStatus = /解锁|\b(?:yes|native|unlocked)\b/i
 const dnsUnlockType = /dns|代理解锁|\bproxy\b/i
 

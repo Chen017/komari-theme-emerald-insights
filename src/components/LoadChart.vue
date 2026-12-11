@@ -17,7 +17,7 @@ import { formatRealSteal, scaleStealForChart } from '@/features/cpu-steal/displa
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { formatBytes, formatBytesSplit } from '@/utils/helper'
-import { fillMissingTimePoints } from '@/utils/recordHelper'
+import { fillMissingTimePoints, resolveLoadChartIntervalSec } from '@/utils/recordHelper'
 import { getSharedRpc } from '@/utils/rpc'
 import '@/utils/echarts' // 共享 ECharts 配置
 
@@ -300,6 +300,13 @@ async function fetchData() {
 
 // ==================== 数据处理 ====================
 
+const loadChartIntervalSec = computed(() => {
+  if (isRealtime.value)
+    return 0
+  const hours = selectedHours.value || 4
+  return resolveLoadChartIntervalSec(remoteData.value, hours)
+})
+
 const chartData = computed(() => {
   const data = statusToRecordFormat(remoteData.value)
   if (!data.length)
@@ -310,23 +317,8 @@ const chartData = computed(() => {
   }
 
   const hours = selectedHours.value || 4
-  const minute = 60
-  const hour = minute * 60
-  let intervalSec: number
-  let maxGap: number
-
-  if (hours <= 4) {
-    intervalSec = minute
-    maxGap = minute * 2
-  }
-  else if (hours > 120) {
-    intervalSec = hour
-    maxGap = hour * 2
-  }
-  else {
-    intervalSec = minute * 15
-    maxGap = minute * 30
-  }
+  const intervalSec = loadChartIntervalSec.value
+  const maxGap = intervalSec * 2
 
   return fillMissingTimePoints(data, intervalSec, hours * 3600, maxGap)
 })
@@ -334,8 +326,7 @@ const chartData = computed(() => {
 const stealChartValues = computed(() => {
   if (!appStore.enableCpuSteal)
     return []
-  const hours = selectedHours.value || 4
-  const bucketMs = isRealtime.value ? 0 : (hours <= 4 ? 60000 : hours > 120 ? 3600000 : 900000)
+  const bucketMs = isRealtime.value ? 0 : loadChartIntervalSec.value * 1000
   return alignStealToTimeline(chartData.value.map(r => r.time), stealSamples.value, bucketMs)
 })
 

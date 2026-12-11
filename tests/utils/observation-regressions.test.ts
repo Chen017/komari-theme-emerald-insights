@@ -4,7 +4,7 @@ import { it } from 'node:test'
 import { buildStats } from '../../src/composables/useNodePingStats'
 import { evaluateProviderScore } from '../../src/features/ipqa/formatters'
 import { parseHomePingLineCount, parseHomePingTaskOrder, selectHomePingTasks } from '../../src/utils/homePingSettings'
-import { fillMissingTimePoints, insertObservationGaps } from '../../src/utils/recordHelper'
+import { fillMissingTimePoints, insertObservationGaps, resolveLoadChartIntervalSec } from '../../src/utils/recordHelper'
 
 it('only actual probes enter loss aggregation; online full-loss tasks remain visible', () => {
   const sample = { client: 'n', time: '2026-10-22T00:00:00Z' }
@@ -73,6 +73,29 @@ it('load alignment preserves the nearest real peak rather than repeating an old 
   const samples = [{ time: '2026-10-22T00:00:00Z', cpu: 10 }, { time: '2026-10-22T00:01:00Z', cpu: 90 }]
   assert.deepEqual(fillMissingTimePoints(samples, 60, null, 120).map(row => row.cpu), [10, 90])
   assert.equal(evaluateProviderScore('IPQS', 'request failed').category, 'Unknown')
+})
+
+it('30-day downsampled load buckets stay continuous for CPU without isolating points with nulls', () => {
+  const startMs = Date.parse('2026-11-11T00:00:00Z')
+  // Simulate Komari 500-point budget returning 2-hour buckets across 30 days (360 samples)
+  const downsampled2h = Array.from({ length: 360 }, (_, index) => ({
+    time: new Date(startMs + index * 2 * 3600_000).toISOString(),
+    cpu: 20 + (index % 15),
+    load: 0.5,
+  }))
+  const intervalSec = resolveLoadChartIntervalSec(downsampled2h, 720)
+  assert.equal(intervalSec, 7200)
+  const aligned = fillMissingTimePoints(downsampled2h, intervalSec, 720 * 3600, intervalSec * 2)
+  assert.equal(aligned.length, 360)
+  assert.equal(aligned.every(row => row.cpu !== null && row.load !== null), true)
+
+  // A real 12-hour outage within 30-day 2h buckets must still stay null
+  const withOutage = downsampled2h.filter((_, index) => index < 100 || index >= 106)
+  const outageInterval = resolveLoadChartIntervalSec(withOutage, 720)
+  assert.equal(outageInterval, 7200)
+  const alignedOutage = fillMissingTimePoints(withOutage, outageInterval, 720 * 3600, outageInterval * 2)
+  assert.equal(alignedOutage.slice(100, 106).every(row => row.cpu === null), true)
+  assert.equal(alignedOutage[99]!.cpu !== null && alignedOutage[106]!.cpu !== null, true)
 })
 
 it('a reboot gap stays unobserved while actual failed probes stay failures', () => {
